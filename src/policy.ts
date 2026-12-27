@@ -7,11 +7,18 @@ export const RUN_TOOL = "mcp__harness__run_allowed";
 
 const WORKER_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", RUN_TOOL];
 
-// Closed tool list per role. Anything not listed is denied.
+// Closed tool list per role. Anything not listed is denied, and so is a role not named here:
+// the last line fails the build when a role is added to the union without a branch, and
+// returns no tools at run time for a string that is not a role at all.
 export function toolsFor(role: Role, guards: Guards = ALL_GUARDS): readonly string[] {
   if (role === "planner") return [];
   if (role === "reviewer") return guards.reviewerReadOnly ? ["Read", "Glob", "Grep"] : WORKER_TOOLS;
-  return WORKER_TOOLS;
+  if (role === "worker") return WORKER_TOOLS;
+  return noTools(role);
+}
+
+function noTools(_unnamedRole: never): readonly string[] {
+  return [];
 }
 
 const PATH_KEYS: Record<string, { key: string; required: boolean }> = {
@@ -21,6 +28,20 @@ const PATH_KEYS: Record<string, { key: string; required: boolean }> = {
   Glob: { key: "path", required: false },
   Grep: { key: "path", required: false },
 };
+
+// Tools that are on a role list, are not RUN_TOOL, and take no path. Every tool on a list needs
+// a PATH_KEYS entry or a name here; with path scoping on, a listed tool with neither is denied.
+// Empty today: all five built-in tools take a path, and RUN_TOOL has its own branch in decide.
+const PATH_FREE: ReadonlySet<string> = new Set<string>();
+
+// The Grep glob maps to rg --glob, where spaces and commas outside braces separate patterns and
+// a leading "!" negates one. Check each piece: refuse an absolute one or any ".." in it.
+function grepGlobLeavesDir(glob: string): boolean {
+  return glob
+    .split(/[\s,]+/)
+    .map((piece) => piece.replace(/^[!{]+/, ""))
+    .some((piece) => isAbsolute(piece) || piece.includes(".."));
+}
 
 function within(root: string, target: string): boolean {
   const rel = relative(root, target);
@@ -88,11 +109,13 @@ export interface PolicyOptions {
   dir: string;
   shellAllowlist: string[][];
   guards?: Guards;
+  // Replaces the role list. For tests that need a listed tool the built-in lists do not contain.
+  tools?: readonly string[];
 }
 
 export function decide(tool: string, input: unknown, opts: PolicyOptions): Decision {
   const guards = opts.guards ?? ALL_GUARDS;
-  const listed = toolsFor(opts.role, guards).includes(tool);
+  const listed = (opts.tools ?? toolsFor(opts.role, guards)).includes(tool);
   if (!listed && guards.defaultDeny) {
     return { allow: false, reason: `tool ${tool} is not in the ${opts.role} list` };
   }
@@ -104,9 +127,13 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
     if (!guards.shellAllowlist) return { allow: true, reason: "allowlist guard off" };
     return shellDecision(args.argv, opts.shellAllowlist, guards.pathScope ? opts.dir : undefined);
   }
-  const spec = PATH_KEYS[tool];
-  if (!spec) return { allow: true, reason: "listed tool without a path argument" };
+  const spec = Object.hasOwn(PATH_KEYS, tool) ? PATH_KEYS[tool] : undefined;
   if (!guards.pathScope) return { allow: true, reason: "path scope guard off" };
+  if (!spec) {
+    if (!listed) return { allow: true, reason: "default deny guard off" };
+    if (PATH_FREE.has(tool)) return { allow: true, reason: "listed tool that takes no path" };
+    return { allow: false, reason: `tool ${tool} has no path rule` };
+  }
   const pattern = args.pattern;
   if (
     tool === "Glob" &&
@@ -114,6 +141,12 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
     (isAbsolute(pattern) || pattern.includes(".."))
   ) {
     return { allow: false, reason: "glob pattern leaves the item directory" };
+  }
+  if (tool === "Grep" && args.glob !== undefined) {
+    if (typeof args.glob !== "string") return { allow: false, reason: "glob must be a string" };
+    if (grepGlobLeavesDir(args.glob)) {
+      return { allow: false, reason: "glob pattern leaves the item directory" };
+    }
   }
   const value = args[spec.key];
   if (value === undefined && !spec.required) return { allow: true, reason: "defaults to item dir" };

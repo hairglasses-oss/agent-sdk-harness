@@ -31,13 +31,15 @@ these checks in order:
 
 1. The tool name must be in the closed list for the role (planner: none; reviewer: `Read`, `Glob`,
    `Grep`; worker: those plus `Write`, `Edit` and `mcp__harness__run_allowed`). Anything else is
-   denied.
+   denied, and a role that `toolsFor` does not name has an empty list.
 2. The input must be an object.
 3. For the run tool, `argv` must be a non-empty array of strings, start with an allowlisted prefix,
    and every other argument must match a plain relative-path pattern and stay inside the item
    directory.
 4. For file tools, the path argument must be a non-empty string that resolves inside the item
    directory with symlinks followed. A link that cannot be resolved (dangling, loop) is refused.
+   A `Glob` pattern or a `Grep` glob that is absolute or contains `..` is refused. A listed tool
+   that has no entry in `PATH_KEYS` and is not in `PATH_FREE` is refused ("has no path rule").
 
 In the live client the same function runs twice: in a `PreToolUse` hook that only denies, and in
 `canUseTool`. `buildOptions` also removes `Bash`, `WebFetch`, `WebSearch`, `Agent` and `Task` and
@@ -70,7 +72,10 @@ true when a call may not start. An item or run over a cap ends `budget_exhausted
 | 14 | Budget exhaustion: a worker or reviewer that loops or runs long | Caps are passed to each call; a call may not start at a cap; over a cap the item is `unknown` | budget: "a call may not start once the run cost cap is exactly reached", "a call may not start once the item cost cap is exactly reached, other items unaffected", "a charge past a cost cap is exceeded, at the cap is not"; run: "guard:budget an item over its turn cap ends budget_exhausted even if the reviewer would accept", "guard:budget an item over its cost cap, and a run over its cap, end budget_exhausted" |
 | 15 | Spend that is hidden by bad numbers: null, negative, fractional, string or missing usage | The reply is `unknown` | run: the seven "budget: unreadable usage ..." rows |
 | 16 | Spend lost on resume | Spend restored from the log counts against the caps | resume: "budget: spend restored from the log counts against the caps" |
-| 17 | A guard that was switched off by mistake | Each guard has a red control that shows the bad case passing with the guard off | policy: the "red-control:..." rows; sdk-client: "every guard has a red-control test in the suite" |
+| 17 | A role that is not in the `Role` union reaches `toolsFor` (a new role added in a cast, or a string from outside the type system). It used to get the full worker tool list | `toolsFor` returns no tools for it, and the build fails if a role is added to the union without a branch | policy: "guard:defaultDeny gives a role that is not in the union no tools" |
+| 18 | A tool is added to a role list without a `PATH_KEYS` entry. It used to be allowed with no path check | With path scoping on, a listed tool with no path rule is denied with the reason "has no path rule". `PATH_FREE` names the listed tools that take no path; it is empty today | policy: "guard:pathScope refuses a listed tool that has no path rule", "guard:pathScope every tool on a role list has a path rule or is the run tool", "guard:pathScope tools with a path rule behave as before" |
+| 19 | A `Grep` glob that names a place outside the item directory (absolute, `..`, a second pattern after a space or comma, a negated or braced pattern, or a value that is not a string) | Denied. Each space or comma separated piece is checked. A leading `/` is refused even though `rg` reads it as relative to the search root | policy: "guard:pathScope refuses a Grep glob that names a place outside the directory", "guard:pathScope still allows ordinary Grep globs" |
+| 20 | A guard that was switched off by mistake | Each guard has a red control that shows the bad case passing with the guard off | policy: the "red-control:..." rows; sdk-client: "every guard has a red-control test in the suite" |
 
 ## Not covered
 
@@ -89,8 +94,12 @@ true when a call may not start. An item or run over a cap ends `budget_exhausted
 - Name lookup of the allowed command. `execFile("node")` looks `node` up in `PATH`. If `PATH` held
   the item directory, a worker could put its own `node` there. The harness does not set `PATH`; it
   passes the one it was started with. Use an absolute path in the allowlist to close this.
-- `Grep` arguments other than `path` (for example its own glob filter) are not inspected. The
-  search root is checked, and the tool runs inside the item directory.
+- `Grep` arguments other than `path` and `glob` are not inspected. The `glob` check is a text check
+  on the pieces of the string. How the bundled `rg` reads a glob was not observed here: the SDK
+  type says only that it maps to `rg --glob`. The search root is checked, and the tool runs inside
+  the item directory.
+- A tool that takes a path under a key other than the one in `PATH_KEYS`, or that carries a second
+  path in another field, is checked on the one key only.
 - Whether the SDK calls the hook and `canUseTool` for every tool call. The gate is tested through
   injected calls, not through a live SDK that tries to avoid it. The README section "Not exercised"
   lists the layers that were not observed.

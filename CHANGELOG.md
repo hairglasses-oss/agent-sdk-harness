@@ -33,5 +33,11 @@ First public version.
 
 - The path gate refuses a symlink that cannot be resolved (dangling or a loop), and refuses a shell
   argument that is a symlink out of the item directory.
+- A role that `toolsFor` does not name gets no tools. It used to get the full worker list. Adding a
+  role to the `Role` union without a branch in `toolsFor` now fails `npm run typecheck`.
+- With path scoping on, a tool that is on a role list but has no `PATH_KEYS` entry and is not in
+  `PATH_FREE` is denied ("has no path rule"). It used to be allowed with no path check.
+- A `Grep` glob that is absolute, contains `..`, or is not a string is refused, as a `Glob` pattern
+  already was.
 
 [0.1.0]: https://github.com/hairglasses-oss/agent-sdk-harness/releases/tag/v0.1.0
