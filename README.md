@@ -49,6 +49,34 @@ under `runs/` (ignored by git); each run has `run.jsonl` and an `items/<id>/` di
 
     every step appends one JSON line to run.jsonl; budgets are checked before and after each call
 
+The same flow as a diagram. A denial happens at the tool gate (`decide` in `src/policy.ts`) or at
+the budget guard (`src/budget.ts`); every other early end comes from a check in `src/run.ts`.
+
+```mermaid
+flowchart TD
+  task(["task"]) --> planner["Planner<br/>no tools, structured plan"]
+  planner --> planok{"plan valid?"}
+  planok -- "no" --> rununknown["run ends unknown"]
+  planok -- "yes" --> queue["Item queue<br/>at most N items"]
+  queue --> worker["Worker, one per item<br/>own directory items/id"]
+  worker --> budget{"Budget guard<br/>before and after each call"}
+  budget -- "cap reached or usage unreadable" --> itemunknown["item ends unknown"]
+  budget -- "ok" --> toolcall["Tool call"]
+  toolcall --> gate{"Tool gate<br/>role list, path scope, allowlist"}
+  gate -- "deny" --> denied["DENIED<br/>reason back to the model<br/>and one line in run.jsonl"]
+  denied --> worker
+  gate -- "allow" --> effect["Tool runs in the item directory"]
+  effect --> worker
+  worker --> diff["Snapshot diff of the item directory"]
+  diff --> checks{"changed files and<br/>acceptance check pass?"}
+  checks -- "no" --> itemfailed["item ends failed"]
+  checks -- "yes" --> reviewer["Reviewer<br/>item, acceptance, diff only<br/>read-only tools"]
+  reviewer -- "accept" --> itemdone["item ends done"]
+  reviewer -- "reject, first time" --> worker
+  reviewer -- "reject again" --> itemfailed
+  reviewer -- "cannot tell or unparseable" --> itemunknown
+```
+
 The pieces, each in `src/`:
 
 - `types.ts`: zod schemas for the plan and the verdict, and the model seam (`ModelClient`).
