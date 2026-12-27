@@ -14,15 +14,16 @@ Short answers:
 ## Add a tool to the gate
 
 The gate is `decide(tool, input, options)` in `src/policy.ts`. Three things decide a call, in this
-order (`src/policy.ts:93-126`):
+order (`decide` in `src/policy.ts`):
 
-1. The tool name must be in the role list from `toolsFor` (`src/policy.ts:11-15`). Not listed means
-   denied (guard `defaultDeny`).
+1. The tool name must be in the role list from `toolsFor`. Not listed means denied (guard
+   `defaultDeny`). A role that `toolsFor` does not name gets an empty list.
 2. The input must be an object.
-3. If the tool has an entry in `PATH_KEYS` (`src/policy.ts:17-23`), the named path argument must stay
-   inside the item directory (guard `pathScope`). A tool that is listed but has no `PATH_KEYS` entry
-   is allowed with no check at all (`src/policy.ts:107-108`, reason "listed tool without a path
-   argument"). Only list a tool without a `PATH_KEYS` entry when it has no path argument.
+3. If the tool has an entry in `PATH_KEYS`, the named path argument must stay inside the item
+   directory (guard `pathScope`). A tool that is listed but has no `PATH_KEYS` entry is refused
+   with the reason "tool X has no path rule". If the tool really takes no path, add its name to
+   `PATH_FREE` in `src/policy.ts` (a set, empty today) and the gate allows it with the reason
+   "listed tool that takes no path". Do that only when the tool has no path argument at all.
 
 `buildOptions` in `src/sdk-client.ts` passes the same role list to the SDK as `tools`
 (`src/sdk-client.ts:115-126`), so a built-in tool added to the list is offered to the model with no
@@ -59,10 +60,13 @@ The rows are: inside the directory, a `..` escape, a missing argument, the revie
 off (the red control). `npm test` also keeps `test/sdk-client.test.ts` "every guard has a red-control
 test" green, because no guard name is added.
 
-What was run: these four edits were applied in this lane, `npm test` gave 96 passing tests, then
-the `PATH_KEYS` line was removed and `npm test` failed on the new test only
+What was run: these four edits were applied in an earlier lane, `npm test` gave 96 passing tests,
+then the `PATH_KEYS` line was removed and `npm test` failed on the new test only
 ("guard:pathScope scopes NotebookEdit to the item directory"). All four edits were then undone, so
-this repository does not contain the change.
+this repository does not contain the change. That run was made before the gate refused a listed
+tool with no path rule and was not repeated. Today, a tool added to `WORKER_TOOLS` with no
+`PATH_KEYS` line is refused by the gate itself, and the test "guard:pathScope every tool on a role
+list has a path rule or is the run tool" fails until the line or a `PATH_FREE` name is added.
 
 ### Case B: a tool the harness runs itself
 
@@ -95,11 +99,11 @@ that runs after the worker and may read files and run the allowlisted command, b
 
 1. `src/types.ts`: add `"tester"` to `Role`. Add `TestRequest` (like `ReviewRequest`, with `gate`)
    and a `test(req): Promise<ModelReply>` method to `ModelClient` (`src/types.ts:117-121`).
-2. `src/policy.ts`, `toolsFor`: add an explicit branch for `"tester"`. Read this one carefully:
-   `toolsFor` ends with `return WORKER_TOOLS` for any role it does not name
-   (`src/policy.ts:11-15`), and no type check catches it. A role added to the union and not to this
-   function gets the full worker tool list. The new branch should return `["Read", "Glob", "Grep",
-   RUN_TOOL]`.
+2. `src/policy.ts`, `toolsFor`: add an explicit branch for `"tester"` before the last line. The
+   function ends with `return noTools(role)`, whose parameter has type `never`. Until the branch
+   exists, `npm run typecheck` fails on that line, and at run time a role the function does not
+   name gets no tools, so every call it makes is denied. The new branch should return `["Read",
+   "Glob", "Grep", RUN_TOOL]`.
 3. `src/config.ts`: add `tester: string` to `HarnessConfig.models` and a value to `DEFAULT_CONFIG`
    (`src/config.ts:26` and `:37`).
 4. `src/sdk-client.ts`: `PROMPTS` is a `Record<Role, string>` (`src/sdk-client.ts:28`), so the

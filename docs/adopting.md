@@ -75,6 +75,7 @@ touch, in order:
 
 1. `Role` in `src/types.ts`: add the name.
 2. `toolsFor` in `src/policy.ts`: give the role its closed tool list. Start with read tools only.
+   Until you do, `npm run typecheck` fails and the role has no tools.
 3. `PROMPTS` in `src/sdk-client.ts`: add its system prompt.
 4. `ModelClient` in `src/types.ts`, `ScriptedModel` in `src/fake-model.ts` and `SdkModel` in
    `src/sdk-client.ts`: add the method that calls the role, if it needs its own call.
