@@ -89,7 +89,7 @@ A second worker of the same kind needs none of this: set `concurrency` in the co
 
 `npm test` builds and runs every test against the scripted fake model (`src/fake-model.ts`). It
 needs no key and no network. The suite includes a crash test that kills a child process mid-item and
-checks resume. Run `npm run typecheck` and `npm run lint` as well; CI runs the same three.
+checks resume. Run `npm run typecheck` and `npm run lint` as well; CI runs those three and `npm audit --audit-level=high`.
 
 A scripted model proves the harness handles the cases you script. It says nothing about how a real
 model behaves. Use it for the gate, the budgets and the outcomes, and use live runs for model
