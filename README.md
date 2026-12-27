@@ -19,9 +19,13 @@ Requires Node 22 or newer. Run it from a clone of this repository: the package i
     npm run lint
     npm test          # offline, no API key, no network
 
+    npm run demo:gate # offline: a scripted model, two denied tool calls and one allowed
+
     npm run demo -- "write a hello world script and a test for it"
 
-`npm run demo` is the only command that calls the API. The SDK reads credentials from the
+`npm run demo:gate` (`examples/gate-denial-demo.ts`) runs the same harness against the scripted
+fake model and prints each tool call the gate decided, from the run log. `npm run demo` is the
+only command that calls the API. The SDK reads credentials from the
 environment in its standard way; this repository never reads or stores them. Runs are written
 under `runs/` (ignored by git); each run has `run.jsonl` and an `items/<id>/` directory per item.
 
