@@ -63,7 +63,9 @@ export function insideDir(dir: string, p: string): boolean {
 
 const SAFE_ARG = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
 
-export function shellDecision(argv: unknown, allowlist: string[][]): Decision {
+// With dir, every argument after the allowed prefix must also stay inside dir, symlinks
+// included: `node --check link.js` would otherwise print lines of a file the link points to.
+export function shellDecision(argv: unknown, allowlist: string[][], dir?: string): Decision {
   if (!Array.isArray(argv) || argv.length === 0 || !argv.every((a) => typeof a === "string")) {
     return { allow: false, reason: "argv must be a non-empty string array" };
   }
@@ -73,6 +75,9 @@ export function shellDecision(argv: unknown, allowlist: string[][]): Decision {
   for (const a of args.slice(prefix.length)) {
     if (!SAFE_ARG.test(a) || a.split("/").includes("..")) {
       return { allow: false, reason: "argument outside the safe pattern" };
+    }
+    if (dir !== undefined && !insideDir(dir, a)) {
+      return { allow: false, reason: "argument is outside the item directory" };
     }
   }
   return { allow: true, reason: "allowlisted command" };
@@ -97,7 +102,7 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
   const args = input as Record<string, unknown>;
   if (tool === RUN_TOOL) {
     if (!guards.shellAllowlist) return { allow: true, reason: "allowlist guard off" };
-    return shellDecision(args.argv, opts.shellAllowlist);
+    return shellDecision(args.argv, opts.shellAllowlist, guards.pathScope ? opts.dir : undefined);
   }
   const spec = PATH_KEYS[tool];
   if (!spec) return { allow: true, reason: "listed tool without a path argument" };

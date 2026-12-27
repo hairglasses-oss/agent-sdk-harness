@@ -184,6 +184,48 @@ test("guard:shellAllowlist admits only allowlisted argv with safe arguments", (t
     assert.equal(ask("worker", RUN_TOOL, input).allow, false, JSON.stringify(input));
 });
 
+test("guard:shellAllowlist refuses an argument that is a symlink out of the directory", (t) => {
+  const { ask, dir, root } = setup(t);
+  writeFileSync(join(root, "secret.js"), "not valid js (");
+  symlinkSync(join(root, "secret.js"), join(dir, "link.js"));
+  symlinkSync(join(root, "gone.js"), join(dir, "dangling.js"));
+  for (const p of ["link.js", "dangling.js"]) {
+    const d = ask("worker", RUN_TOOL, { argv: ["node", "--check", p] });
+    assert.equal(d.allow, false, p);
+    assert.match(d.reason, /outside the item directory/);
+  }
+  writeFileSync(join(dir, "ok.js"), "1");
+  symlinkSync("ok.js", join(dir, "ok-link.js"));
+  assert.equal(ask("worker", RUN_TOOL, { argv: ["node", "--check", "ok-link.js"] }).allow, true);
+  assert.equal(
+    ask("worker", RUN_TOOL, { argv: ["node", "--check", "link.js"] }, "pathScope").allow,
+    true,
+  );
+});
+
+test("guard:defaultDeny refuses look-alike and inherited tool names", (t) => {
+  const { ask } = setup(t);
+  const names = [
+    "write",
+    "WRITE",
+    " Write",
+    "Write ",
+    "Write\0",
+    "Wr\u0131te",
+    "mcp__harness__run_allowed ",
+    "MCP__HARNESS__RUN_ALLOWED",
+    "mcp__harness__run_allowed__x",
+    "constructor",
+    "__proto__",
+    "toString",
+    "hasOwnProperty",
+  ];
+  for (const name of names) {
+    assert.equal(ask("worker", name, { file_path: "a.txt", content: "x" }).allow, false, name);
+    assert.equal(ask("worker", name, { argv: ["node", "--check", "a.js"] }).allow, false, name);
+  }
+});
+
 const flips: { guard: GuardName; role: Role; tool: string; input: unknown }[] = [
   {
     guard: "pathScope",
