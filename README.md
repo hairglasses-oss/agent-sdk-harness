@@ -2,14 +2,17 @@
 
 [![ci](https://github.com/hairglasses-oss/agent-sdk-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/hairglasses-oss/agent-sdk-harness/actions/workflows/ci.yml)
 
-A small multi-agent harness on the Claude Agent SDK for TypeScript. One planner turns a task
-into a few work items, two workers run them in separate directories, and a reviewer judges each
-result from the diff alone. A permission policy written as code, a durable run log, budgets and
-a three-way outcome (done, failed, unknown) sit around that loop.
+An agent team must never report done when it cannot show the work is done, so every run ends
+`done`, `failed` or `unknown`.
 
-The path that calls the API (`src/sdk-client.ts`, `npm run demo`) has been run live a handful of
-times on one small task (see "Live runs"). That is a smoke test, not an evaluation. Every test in
-the suite runs offline against a scripted fake model. See "Limits".
+In four live runs of one small task, the first two ended `unknown` and the third `failed`; none of
+the three was reported as done, and each led to a fix. The fourth ended `done` in 9 turns at a
+reported cost of about $0.06. This is a smoke test, not an evaluation: it gives no success rate
+(see "Live runs").
+
+The harness uses the Claude Agent SDK for TypeScript: a planner splits a task, two workers run the
+items in separate directories, and a reviewer judges each diff. Tests run offline against a
+scripted fake model. See "Limits".
 
 Try it without an API key (Node 22 or newer):
 
@@ -29,6 +32,26 @@ The output of `npm run demo:gate` (the lines the demo prints, after the npm and 
 Related: [agent-eval-bench](https://github.com/hairglasses-oss/agent-eval-bench) scores harness
 changes with paired statistics. It is a separate repository; the tests here do not use it
 (it is not a dependency in `package.json` and is not named anywhere in `src/` or `test/`).
+
+## Live runs
+
+Four runs of `npm run demo -- "write a hello world script and a test for it"` on 2026-12-26, one
+machine, SDK `0.3.358`, Claude Code `2.1.358`, default configuration (planner `opus`, worker and
+reviewer `sonnet`, allowlist `node --check`). The first three failed and each led to a fix; the
+harness reported every failure as `unknown` or `failed`, never as `done`.
+
+| Run | Outcome | Turns | Reported cost | What it showed |
+|---|---|---|---|---|
+| 1 | unknown (`planner_error`) | 0 | $0.00 | The run log did not record why the model client failed. Fixed: a `role_error` event carries the detail. |
+| 2 | unknown (`planner_error`) | 0 | $0.00 | Claude Code rejected the output schema because it named the 2020-12 meta-schema. Fixed: the schema is sent as draft-07 without a `$schema` key. |
+| 3 | failed | 11 | $0.10 | Two items ran side by side. One reviewer answer could not be parsed (item `unknown`): the verdict schema was a union, and an output schema must be one object. The planner had split the task into a script item and a test item, and the test item could not see the script (item `failed` on its acceptance check). Fixed: the reviewer is asked for one object, and the planner is told items are isolated. |
+| 4 | done | 9 | $0.06 | One item: planner 2 turns, worker 5, reviewer 2. The worker wrote two files, the acceptance check passed and the reviewer accepted. |
+
+Also seen in run 3: a `run_allowed` call for a command outside the allowlist was denied, and a
+`Glob` aimed outside the item directory was denied. Both appear in the run log with the reason.
+
+What four runs of one task do not show: how often a run succeeds, how the harness behaves on a
+larger task, and anything in the list under "Not exercised".
 
 ## Quickstart
 
@@ -215,26 +238,6 @@ the run directory.
   reviewer.
 - Cost figures are what the SDK reports and are an estimate.
 
-## Live runs
-
-Four runs of `npm run demo -- "write a hello world script and a test for it"` on 2026-12-26, one
-machine, SDK `0.3.358`, Claude Code `2.1.358`, default configuration (planner `opus`, worker and
-reviewer `sonnet`, allowlist `node --check`). The first three failed and each led to a fix; the
-harness reported every failure as `unknown` or `failed`, never as `done`.
-
-| Run | Outcome | Turns | Reported cost | What it showed |
-|---|---|---|---|---|
-| 1 | unknown (`planner_error`) | 0 | $0.00 | The run log did not record why the model client failed. Fixed: a `role_error` event carries the detail. |
-| 2 | unknown (`planner_error`) | 0 | $0.00 | Claude Code rejected the output schema because it named the 2020-12 meta-schema. Fixed: the schema is sent as draft-07 without a `$schema` key. |
-| 3 | failed | 11 | $0.10 | Two items ran side by side. One reviewer answer could not be parsed (item `unknown`): the verdict schema was a union, and an output schema must be one object. The planner had split the task into a script item and a test item, and the test item could not see the script (item `failed` on its acceptance check). Fixed: the reviewer is asked for one object, and the planner is told items are isolated. |
-| 4 | done | 9 | $0.06 | One item: planner 2 turns, worker 5, reviewer 2. The worker wrote two files, the acceptance check passed and the reviewer accepted. |
-
-Also seen in run 3: a `run_allowed` call for a command outside the allowlist was denied, and a
-`Glob` aimed outside the item directory was denied. Both appear in the run log with the reason.
-
-What four runs of one task do not show: how often a run succeeds, how the harness behaves on a
-larger task, and anything in the list below.
-
 ## Not exercised
 
 The live runs above did not cover the following. Offline tests use an injected `query` function
@@ -264,12 +267,13 @@ and prove what the client sends and how it handles a scripted stream, not what t
 
 ## How this was built
 
-The code, tests and documents in this repository were written with AI coding agents, under the
-author's direction and review. The author is accountable for every change, as the organization AI
-policy (in its `.github` repository) requires. What checks a change is the suite and its red
-controls: each guard has a test that shows the bad case passing when the guard is off. The CI
-workflow (`.github/workflows/ci.yml`) runs `npm run typecheck`, `npm run lint` and `npm test` on
-pull requests and on pushes to main.
+AI coding agents wrote most of the code, tests and documents in this repository, under the
+direction of the owner, who is accountable for every change, as the organization AI policy (in its
+`.github` repository) requires. The repository has no agent instruction file; the written rules for
+changes are in `CONTRIBUTING.md`. Changes are checked by the offline suite (`npm test`), where each
+guard has a red control (a test showing the bad case passing when the guard is off), and by
+`npm run typecheck` and `npm run lint`. The CI workflow (`.github/workflows/ci.yml`) runs
+`npm audit --audit-level=high` and those three commands on pull requests and on pushes to main.
 
 ## License
 
