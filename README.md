@@ -1,5 +1,7 @@
 # agent-sdk-harness
 
+[![ci](https://github.com/hairglasses-oss/agent-sdk-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/hairglasses-oss/agent-sdk-harness/actions/workflows/ci.yml)
+
 A small multi-agent harness on the Claude Agent SDK for TypeScript. One planner turns a task
 into a few work items, two workers run them in separate directories, and a reviewer judges each
 result from the diff alone. A permission policy written as code, a durable run log, budgets and
@@ -8,6 +10,25 @@ a three-way outcome (done, failed, unknown) sit around that loop.
 The path that calls the API (`src/sdk-client.ts`, `npm run demo`) has been run live a handful of
 times on one small task (see "Live runs"). That is a smoke test, not an evaluation. Every test in
 the suite runs offline against a scripted fake model. See "Limits".
+
+Try it without an API key (Node 22 or newer):
+
+    git clone https://github.com/hairglasses-oss/agent-sdk-harness
+    cd agent-sdk-harness
+    npm ci
+    npm test            # offline, scripted fake model
+    npm run demo:gate   # offline, prints each tool call the gate decided
+
+The output of `npm run demo:gate` (the lines the demo prints, after the npm and build notices):
+
+    DENIED  worker Bash {"command":"id"} -> tool Bash is not in the worker list
+    DENIED  worker Write {"file_path":"../escape.txt","content":"x"} -> file_path is outside the item directory
+    ALLOWED worker Write {"file_path":"hello.txt","content":"hello"} -> inside item directory
+    run outcome: done (all items accepted)
+
+Related: [agent-eval-bench](https://github.com/hairglasses-oss/agent-eval-bench) scores harness
+changes with paired statistics. It is a separate repository; the tests here do not use it
+(it is not a dependency in `package.json` and is not named anywhere in `src/` or `test/`).
 
 ## Quickstart
 
@@ -102,7 +123,7 @@ The pieces, each in `src/`:
 
 API notes and the SDK version are in `docs/sdk-notes.md`. The threat model for the gate and the
 budget guard is `docs/threat-model.md`. A guide for trying the harness in a team is
-`docs/adopting.md`.
+`docs/adopting.md`. How to add a role or a tool to the gate is `docs/extending.md`.
 
 ### Outcomes
 

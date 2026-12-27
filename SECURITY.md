@@ -1,6 +1,7 @@
 # Security
 
-This is a small demonstration project. It has no released version and no supported release line.
+This is a small demonstration project. It has one version, 0.1.0 (see `CHANGELOG.md`), and no supported release line beyond the current
+`main` branch.
 
 If you find a way for a worker to write outside its item directory, run a command outside the
 allowlist, or have an item counted as done without an accepted review, please report it privately.
