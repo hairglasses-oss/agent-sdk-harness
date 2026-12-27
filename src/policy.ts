@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ALL_GUARDS, type Guards } from "./config.js";
 import type { Decision, Role } from "./types.js";
 
@@ -28,14 +28,37 @@ function within(root: string, target: string): boolean {
 }
 
 // True when p, resolved against dir, stays inside dir, symlinks included.
+// Walks the path one component at a time with lstat, so a link is seen even when
+// its target does not exist. A link that cannot be resolved (dangling, a loop) is
+// refused, because a write through it could create a file at the target. Components
+// that do not exist yet are new names inside the last real directory and are allowed.
 export function insideDir(dir: string, p: string): boolean {
   if (p.includes("\0")) return false;
   const root = realpathSync(dir);
   const target = resolve(root, p);
   if (!within(root, target)) return false;
-  let probe = target;
-  while (!existsSync(probe)) probe = dirname(probe);
-  return within(root, realpathSync(probe));
+  let current = root;
+  for (const part of relative(root, target).split(sep)) {
+    if (part === "") continue;
+    const next = join(current, part);
+    let info: Stats;
+    try {
+      info = lstatSync(next);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    if (info.isSymbolicLink()) {
+      try {
+        current = realpathSync(next);
+      } catch {
+        return false;
+      }
+      if (!within(root, current)) return false;
+    } else {
+      current = next;
+    }
+  }
+  return true;
 }
 
 const SAFE_ARG = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;

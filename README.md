@@ -54,7 +54,7 @@ The pieces, each in `src/`:
 - `types.ts`: zod schemas for the plan and the verdict, and the model seam (`ModelClient`).
 - `policy.ts`: the permission policy, one pure function, `decide(tool, input, options)`.
   Closed tool list per role. Default deny. File tools are scoped to the item directory
-  (symlinks resolved). Shell commands only through one tool that takes an argv array and checks
+  (symlinks resolved; a link that cannot be resolved is refused). Shell commands only through one tool that takes an argv array and checks
   it against an allowlist (default: `node --check`).
 - `run.ts`: the orchestrator: planning, a two-worker pool, review, retry, outcomes, resume.
 - `runlog.ts`: append-only JSONL log, flushed to disk per event, torn lines skipped on read.
@@ -86,7 +86,7 @@ through; the default is all guards on. Test files are in `test/`; "run" means `r
 
 | Guard | Guarantee | Test that it catches the bad case | Red control (guard off, bad case passes) |
 |---|---|---|---|
-| `pathScope` | A write outside the item directory is refused, including `..`, absolute paths, a sibling with the same prefix and a symlink out | policy: "refuses a write outside", "through a symlink", "wrong-typed and empty path"; run: "writes outside its directory is refused and logged" | policy table row; run: "red-control:pathScope" (the file appears outside) |
+| `pathScope` | A write outside the item directory is refused, including `..`, absolute paths, a sibling with the same prefix, a symlink out, and a dangling symlink or link loop (a link that cannot be resolved is refused even if it points inside) | policy: "refuses a write outside", "through a symlink", "through a dangling symlink", "link loop", "below an existing file", "wrong-typed and empty path"; run: "writes outside its directory is refused and logged" | policy table row; run: "red-control:pathScope" (the file appears outside) |
 | `defaultDeny` | Any tool not in the role list is refused (shell, web, sub-agents, unknown names) | policy: "refuses tools outside the role list"; run: "tries a shell is refused" | policy table row |
 | `reviewerReadOnly` | The reviewer can read but never write or run | policy: "reviewer read but never write or run" | policy table row |
 | `shellAllowlist` | A command runs only if its argv starts with an allowlisted prefix and the other arguments are plain relative paths | policy: "admits only allowlisted argv"; sdk-client: "run_allowed refuses without running anything" | policy table row |
@@ -113,8 +113,9 @@ Other behaviour and its tests:
 The red controls are in the suite, not a manual step. They switch a guard off through the run
 options. Separately, these one-line source edits (made by hand, then reverted) each turn tests red:
 
-- In `insideDir` (`src/policy.ts`), checking the unresolved path instead of `realpathSync(probe)`
-  makes "guard:pathScope refuses a write through a symlink that leaves the directory" fail.
+- In `insideDir` (`src/policy.ts`), skipping the `isSymbolicLink()` branch (treating every
+  component as a plain name) makes "guard:pathScope refuses a write through a symlink that leaves
+  the directory" and "...through a dangling symlink that points outside" fail.
 - In `Budget.exhausted` (`src/budget.ts`), dropping the `costUsd` term makes "a call may not start
   once the run cost cap is exactly reached" and "a call may not start once the item cost cap is
   exactly reached, other items unaffected" fail.
