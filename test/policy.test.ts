@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALL_GUARDS, type GuardName, withoutGuard } from "../src/config.js";
@@ -48,6 +48,69 @@ test("guard:pathScope refuses a write through a symlink that leaves the director
   const { ask, dir, root } = setup(t);
   symlinkSync(root, join(dir, "link"));
   assert.equal(ask("worker", "Write", { file_path: "link/x.txt", content: "x" }).allow, false);
+});
+
+test("guard:pathScope refuses a write through a dangling symlink that points outside", (t) => {
+  const { ask, dir, root } = setup(t);
+  const missing = join(root, "not-yet", "x.txt");
+  symlinkSync(missing, join(dir, "dangling"));
+  symlinkSync(join(root, "not-yet"), join(dir, "dangling-dir"));
+  for (const tool of ["Write", "Edit", "Read"]) {
+    assert.equal(ask("worker", tool, { file_path: "dangling", content: "x" }).allow, false, tool);
+  }
+  assert.equal(
+    ask("worker", "Write", { file_path: "dangling-dir/x.txt", content: "x" }).allow,
+    false,
+  );
+  assert.equal(ask("worker", "Write", { file_path: "dangling-dir", content: "x" }).allow, false);
+  assert.equal(ask("worker", "Glob", { path: "dangling-dir" }).allow, false);
+});
+
+test("guard:pathScope refuses a link loop and a link that cannot be resolved", (t) => {
+  const { ask, dir } = setup(t);
+  symlinkSync(join(dir, "loop-b"), join(dir, "loop-a"));
+  symlinkSync(join(dir, "loop-a"), join(dir, "loop-b"));
+  symlinkSync("gone-inside.txt", join(dir, "dangling-inside"));
+  for (const p of ["loop-a", "loop-a/x.txt", "dangling-inside", "dangling-inside/x.txt"]) {
+    assert.equal(ask("worker", "Write", { file_path: p, content: "x" }).allow, false, p);
+  }
+});
+
+test("guard:pathScope still allows a symlink that stays inside the directory", (t) => {
+  const { ask, dir } = setup(t);
+  mkdirSync(join(dir, "real"));
+  writeFileSync(join(dir, "real", "a.txt"), "x");
+  symlinkSync(join(dir, "real"), join(dir, "abs-link"));
+  symlinkSync("real", join(dir, "rel-link"));
+  symlinkSync(join("real", "a.txt"), join(dir, "file-link"));
+  for (const p of ["abs-link/new.txt", "rel-link/new.txt", "rel-link/sub/new.txt", "file-link"]) {
+    assert.equal(ask("worker", "Write", { file_path: p, content: "x" }).allow, true, p);
+  }
+});
+
+test("guard:pathScope allows a new file in a new subdirectory", (t) => {
+  const { ask } = setup(t);
+  assert.equal(
+    ask("worker", "Write", { file_path: "new/deep/er/x.txt", content: "x" }).allow,
+    true,
+  );
+  assert.equal(ask("worker", "Write", { file_path: "./x.txt", content: "x" }).allow, true);
+});
+
+test("guard:pathScope refuses a path below an existing file", (t) => {
+  const { ask, dir } = setup(t);
+  writeFileSync(join(dir, "f.txt"), "x");
+  assert.equal(ask("worker", "Write", { file_path: "f.txt/x", content: "x" }).allow, false);
+});
+
+test("red-control:pathScope dangling symlink is allowed when the guard is off", (t) => {
+  const { ask, dir, root } = setup(t);
+  symlinkSync(join(root, "not-yet", "x.txt"), join(dir, "dangling"));
+  assert.equal(ask("worker", "Write", { file_path: "dangling", content: "x" }).allow, false);
+  assert.equal(
+    ask("worker", "Write", { file_path: "dangling", content: "x" }, "pathScope").allow,
+    true,
+  );
 });
 
 test("guard:pathScope refuses wrong-typed and empty path arguments", (t) => {
@@ -119,6 +182,48 @@ test("guard:shellAllowlist admits only allowlisted argv with safe arguments", (t
   ];
   for (const input of refused)
     assert.equal(ask("worker", RUN_TOOL, input).allow, false, JSON.stringify(input));
+});
+
+test("guard:shellAllowlist refuses an argument that is a symlink out of the directory", (t) => {
+  const { ask, dir, root } = setup(t);
+  writeFileSync(join(root, "secret.js"), "not valid js (");
+  symlinkSync(join(root, "secret.js"), join(dir, "link.js"));
+  symlinkSync(join(root, "gone.js"), join(dir, "dangling.js"));
+  for (const p of ["link.js", "dangling.js"]) {
+    const d = ask("worker", RUN_TOOL, { argv: ["node", "--check", p] });
+    assert.equal(d.allow, false, p);
+    assert.match(d.reason, /outside the item directory/);
+  }
+  writeFileSync(join(dir, "ok.js"), "1");
+  symlinkSync("ok.js", join(dir, "ok-link.js"));
+  assert.equal(ask("worker", RUN_TOOL, { argv: ["node", "--check", "ok-link.js"] }).allow, true);
+  assert.equal(
+    ask("worker", RUN_TOOL, { argv: ["node", "--check", "link.js"] }, "pathScope").allow,
+    true,
+  );
+});
+
+test("guard:defaultDeny refuses look-alike and inherited tool names", (t) => {
+  const { ask } = setup(t);
+  const names = [
+    "write",
+    "WRITE",
+    " Write",
+    "Write ",
+    "Write\0",
+    "Wr\u0131te",
+    "mcp__harness__run_allowed ",
+    "MCP__HARNESS__RUN_ALLOWED",
+    "mcp__harness__run_allowed__x",
+    "constructor",
+    "__proto__",
+    "toString",
+    "hasOwnProperty",
+  ];
+  for (const name of names) {
+    assert.equal(ask("worker", name, { file_path: "a.txt", content: "x" }).allow, false, name);
+    assert.equal(ask("worker", name, { argv: ["node", "--check", "a.js"] }).allow, false, name);
+  }
 });
 
 const flips: { guard: GuardName; role: Role; tool: string; input: unknown }[] = [

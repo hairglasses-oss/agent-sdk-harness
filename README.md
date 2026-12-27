@@ -19,9 +19,13 @@ Requires Node 22 or newer. Run it from a clone of this repository: the package i
     npm run lint
     npm test          # offline, no API key, no network
 
+    npm run demo:gate # offline: a scripted model, two denied tool calls and one allowed
+
     npm run demo -- "write a hello world script and a test for it"
 
-`npm run demo` is the only command that calls the API. The SDK reads credentials from the
+`npm run demo:gate` (`examples/gate-denial-demo.ts`) runs the same harness against the scripted
+fake model and prints each tool call the gate decided, from the run log. `npm run demo` is the
+only command that calls the API. The SDK reads credentials from the
 environment in its standard way; this repository never reads or stores them. Runs are written
 under `runs/` (ignored by git); each run has `run.jsonl` and an `items/<id>/` directory per item.
 
@@ -49,12 +53,40 @@ under `runs/` (ignored by git); each run has `run.jsonl` and an `items/<id>/` di
 
     every step appends one JSON line to run.jsonl; budgets are checked before and after each call
 
+The same flow as a diagram. A denial happens at the tool gate (`decide` in `src/policy.ts`) or at
+the budget guard (`src/budget.ts`); every other early end comes from a check in `src/run.ts`.
+
+```mermaid
+flowchart TD
+  task(["task"]) --> planner["Planner<br/>no tools, structured plan"]
+  planner --> planok{"plan valid?"}
+  planok -- "no" --> rununknown["run ends unknown"]
+  planok -- "yes" --> queue["Item queue<br/>at most N items"]
+  queue --> worker["Worker, one per item<br/>own directory items/id"]
+  worker --> budget{"Budget guard<br/>before and after each call"}
+  budget -- "cap reached or usage unreadable" --> itemunknown["item ends unknown"]
+  budget -- "ok" --> toolcall["Tool call"]
+  toolcall --> gate{"Tool gate<br/>role list, path scope, allowlist"}
+  gate -- "deny" --> denied["DENIED<br/>reason back to the model<br/>and one line in run.jsonl"]
+  denied --> worker
+  gate -- "allow" --> effect["Tool runs in the item directory"]
+  effect --> worker
+  worker --> diff["Snapshot diff of the item directory"]
+  diff --> checks{"changed files and<br/>acceptance check pass?"}
+  checks -- "no" --> itemfailed["item ends failed"]
+  checks -- "yes" --> reviewer["Reviewer<br/>item, acceptance, diff only<br/>read-only tools"]
+  reviewer -- "accept" --> itemdone["item ends done"]
+  reviewer -- "reject, first time" --> worker
+  reviewer -- "reject again" --> itemfailed
+  reviewer -- "cannot tell or unparseable" --> itemunknown
+```
+
 The pieces, each in `src/`:
 
 - `types.ts`: zod schemas for the plan and the verdict, and the model seam (`ModelClient`).
 - `policy.ts`: the permission policy, one pure function, `decide(tool, input, options)`.
   Closed tool list per role. Default deny. File tools are scoped to the item directory
-  (symlinks resolved). Shell commands only through one tool that takes an argv array and checks
+  (symlinks resolved; a link that cannot be resolved is refused). Shell commands only through one tool that takes an argv array and checks
   it against an allowlist (default: `node --check`).
 - `run.ts`: the orchestrator: planning, a two-worker pool, review, retry, outcomes, resume.
 - `runlog.ts`: append-only JSONL log, flushed to disk per event, torn lines skipped on read.
@@ -68,7 +100,9 @@ The pieces, each in `src/`:
   those the hook is the only check.
 - `config.ts`: model per role, caps, allowlist, worker count, and the guard switches.
 
-API notes and the SDK version are in `docs/sdk-notes.md`.
+API notes and the SDK version are in `docs/sdk-notes.md`. The threat model for the gate and the
+budget guard is `docs/threat-model.md`. A guide for trying the harness in a team is
+`docs/adopting.md`.
 
 ### Outcomes
 
@@ -86,10 +120,10 @@ through; the default is all guards on. Test files are in `test/`; "run" means `r
 
 | Guard | Guarantee | Test that it catches the bad case | Red control (guard off, bad case passes) |
 |---|---|---|---|
-| `pathScope` | A write outside the item directory is refused, including `..`, absolute paths, a sibling with the same prefix and a symlink out | policy: "refuses a write outside", "through a symlink", "wrong-typed and empty path"; run: "writes outside its directory is refused and logged" | policy table row; run: "red-control:pathScope" (the file appears outside) |
+| `pathScope` | A write outside the item directory is refused, including `..`, absolute paths, a sibling with the same prefix, a symlink out, and a dangling symlink or link loop (a link that cannot be resolved is refused even if it points inside) | policy: "refuses a write outside", "through a symlink", "through a dangling symlink", "link loop", "below an existing file", "wrong-typed and empty path"; run: "writes outside its directory is refused and logged" | policy table row; run: "red-control:pathScope" (the file appears outside) |
 | `defaultDeny` | Any tool not in the role list is refused (shell, web, sub-agents, unknown names) | policy: "refuses tools outside the role list"; run: "tries a shell is refused" | policy table row |
 | `reviewerReadOnly` | The reviewer can read but never write or run | policy: "reviewer read but never write or run" | policy table row |
-| `shellAllowlist` | A command runs only if its argv starts with an allowlisted prefix and the other arguments are plain relative paths | policy: "admits only allowlisted argv"; sdk-client: "run_allowed refuses without running anything" | policy table row |
+| `shellAllowlist` | A command runs only if its argv starts with an allowlisted prefix and the other arguments are plain relative paths that stay inside the item directory (a symlink argument that leaves it is refused) | policy: "admits only allowlisted argv", "refuses an argument that is a symlink out of the directory"; sdk-client: "run_allowed refuses without running anything" | policy table row |
 | `planValidate` | A malformed plan (not an object, no items, missing acceptance, duplicate ids, too many items, traversal id, absolute path) ends the run unknown with no work started | run: eleven "planner that returns ..." rows | run: "red-control:planValidate" (a directory appears outside `items/`) |
 | `noChangeCheck` | A worker that claims done without changing the directory fails | run: "claims done without changing anything fails" | run: "red-control:noChangeCheck" (both change checks off) |
 | `acceptanceCheck` | An accepting reviewer cannot pass work that lacks the required files or text | run: "reviewer that accepts everything cannot pass wrong work" | run: "red-control:acceptanceCheck" |
@@ -113,8 +147,9 @@ Other behaviour and its tests:
 The red controls are in the suite, not a manual step. They switch a guard off through the run
 options. Separately, these one-line source edits (made by hand, then reverted) each turn tests red:
 
-- In `insideDir` (`src/policy.ts`), checking the unresolved path instead of `realpathSync(probe)`
-  makes "guard:pathScope refuses a write through a symlink that leaves the directory" fail.
+- In `insideDir` (`src/policy.ts`), skipping the `isSymbolicLink()` branch (treating every
+  component as a plain name) makes "guard:pathScope refuses a write through a symlink that leaves
+  the directory" and "...through a dangling symlink that points outside" fail.
 - In `Budget.exhausted` (`src/budget.ts`), dropping the `costUsd` term makes "a call may not start
   once the run cost cap is exactly reached" and "a call may not start once the item cost cap is
   exactly reached, other items unaffected" fail.
@@ -205,6 +240,15 @@ and prove what the client sends and how it handles a scripted stream, not what t
 - Which models `opus` and `sonnet` resolved to. Both are unpinned SDK aliases that can resolve to
   newer models over time. The defaults are examples: the caller sets the model per role.
 - Cost figures are client-side estimates, and a cap can be passed by about one response.
+
+## How this was built
+
+The code, tests and documents in this repository were written with AI coding agents, under the
+author's direction and review. The author is accountable for every change, as the organization AI
+policy (in its `.github` repository) requires. What checks a change is the suite and its red
+controls: each guard has a test that shows the bad case passing when the guard is off. The CI
+workflow (`.github/workflows/ci.yml`) runs `npm run typecheck`, `npm run lint` and `npm test` on
+pull requests and on pushes to main.
 
 ## License
 

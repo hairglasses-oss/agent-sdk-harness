@@ -48,7 +48,7 @@ export async function runAllowed(
   dir: string,
   allowlist: string[][],
 ): Promise<{ ok: boolean; text: string }> {
-  const d = shellDecision(argv, allowlist);
+  const d = shellDecision(argv, allowlist, dir);
   const [cmd, ...args] = argv;
   if (!d.allow || cmd === undefined) return { ok: false, text: d.reason };
   return new Promise((done) => {

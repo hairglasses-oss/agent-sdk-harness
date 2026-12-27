@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ALL_GUARDS, type Guards } from "./config.js";
 import type { Decision, Role } from "./types.js";
 
@@ -28,19 +28,44 @@ function within(root: string, target: string): boolean {
 }
 
 // True when p, resolved against dir, stays inside dir, symlinks included.
+// Walks the path one component at a time with lstat, so a link is seen even when
+// its target does not exist. A link that cannot be resolved (dangling, a loop) is
+// refused, because a write through it could create a file at the target. Components
+// that do not exist yet are new names inside the last real directory and are allowed.
 export function insideDir(dir: string, p: string): boolean {
   if (p.includes("\0")) return false;
   const root = realpathSync(dir);
   const target = resolve(root, p);
   if (!within(root, target)) return false;
-  let probe = target;
-  while (!existsSync(probe)) probe = dirname(probe);
-  return within(root, realpathSync(probe));
+  let current = root;
+  for (const part of relative(root, target).split(sep)) {
+    if (part === "") continue;
+    const next = join(current, part);
+    let info: Stats;
+    try {
+      info = lstatSync(next);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    if (info.isSymbolicLink()) {
+      try {
+        current = realpathSync(next);
+      } catch {
+        return false;
+      }
+      if (!within(root, current)) return false;
+    } else {
+      current = next;
+    }
+  }
+  return true;
 }
 
 const SAFE_ARG = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
 
-export function shellDecision(argv: unknown, allowlist: string[][]): Decision {
+// With dir, every argument after the allowed prefix must also stay inside dir, symlinks
+// included: `node --check link.js` would otherwise print lines of a file the link points to.
+export function shellDecision(argv: unknown, allowlist: string[][], dir?: string): Decision {
   if (!Array.isArray(argv) || argv.length === 0 || !argv.every((a) => typeof a === "string")) {
     return { allow: false, reason: "argv must be a non-empty string array" };
   }
@@ -50,6 +75,9 @@ export function shellDecision(argv: unknown, allowlist: string[][]): Decision {
   for (const a of args.slice(prefix.length)) {
     if (!SAFE_ARG.test(a) || a.split("/").includes("..")) {
       return { allow: false, reason: "argument outside the safe pattern" };
+    }
+    if (dir !== undefined && !insideDir(dir, a)) {
+      return { allow: false, reason: "argument is outside the item directory" };
     }
   }
   return { allow: true, reason: "allowlisted command" };
@@ -74,7 +102,7 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
   const args = input as Record<string, unknown>;
   if (tool === RUN_TOOL) {
     if (!guards.shellAllowlist) return { allow: true, reason: "allowlist guard off" };
-    return shellDecision(args.argv, opts.shellAllowlist);
+    return shellDecision(args.argv, opts.shellAllowlist, guards.pathScope ? opts.dir : undefined);
   }
   const spec = PATH_KEYS[tool];
   if (!spec) return { allow: true, reason: "listed tool without a path argument" };
