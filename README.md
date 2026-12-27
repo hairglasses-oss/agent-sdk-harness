@@ -26,6 +26,10 @@ The output of `npm run demo:gate` (the lines the demo prints, after the npm and 
     ALLOWED worker Write {"file_path":"hello.txt","content":"hello"} -> inside item directory
     run outcome: done (all items accepted)
 
+Related: [agent-eval-bench](https://github.com/hairglasses-oss/agent-eval-bench) scores harness
+changes with paired statistics. It is a separate repository; the tests here do not use it
+(it is not a dependency in `package.json` and is not named anywhere in `src/` or `test/`).
+
 ## Quickstart
 
 Requires Node 22 or newer. Run it from a clone of this repository: the package is marked
