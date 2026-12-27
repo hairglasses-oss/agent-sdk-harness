@@ -194,6 +194,41 @@ test("guard:pathScope every tool on a role list has a path rule or is the run to
   }
 });
 
+test("guard:pathScope refuses a Grep glob that names a place outside the directory", (t) => {
+  const { ask } = setup(t);
+  const refused: unknown[] = [
+    "/etc/*",
+    "../*",
+    "a/../b",
+    "*.ts ../x",
+    "*.ts,/etc/*",
+    "!/etc/x",
+    "{/etc/x,y}",
+    "*.ts\n/etc/*",
+    5,
+    null,
+    ["*.ts"],
+    {},
+  ];
+  for (const glob of refused) {
+    for (const role of ["worker", "reviewer"] as Role[]) {
+      const d = ask(role, "Grep", { pattern: "x", glob });
+      assert.equal(d.allow, false, `${role} ${JSON.stringify(glob)}`);
+    }
+  }
+  assert.match(ask("worker", "Grep", { pattern: "x", glob: "../*" }).reason, /leaves the item/);
+  assert.match(ask("worker", "Grep", { pattern: "x", glob: 5 }).reason, /must be a string/);
+  assert.equal(ask("worker", "Grep", { pattern: "x", glob: "../*" }, "pathScope").allow, true);
+});
+
+test("guard:pathScope still allows ordinary Grep globs", (t) => {
+  const { ask } = setup(t);
+  for (const glob of [undefined, "", "*.ts", "*.{ts,tsx}", "src/**/*.js", "*.ts *.js", "!dist/*"]) {
+    assert.equal(ask("worker", "Grep", { pattern: "x", glob }).allow, true, String(glob));
+  }
+  assert.equal(ask("worker", "Grep", { pattern: "x", glob: "*.ts", path: "../" }).allow, false);
+});
+
 test("guard:pathScope tools with a path rule behave as before", (t) => {
   const { ask } = setup(t);
   assert.equal(ask("worker", "Glob", {}).allow, true);

@@ -34,6 +34,15 @@ const PATH_KEYS: Record<string, { key: string; required: boolean }> = {
 // Empty today: all five built-in tools take a path, and RUN_TOOL has its own branch in decide.
 const PATH_FREE: ReadonlySet<string> = new Set<string>();
 
+// The Grep glob maps to rg --glob, where spaces and commas outside braces separate patterns and
+// a leading "!" negates one. Check each piece: refuse an absolute one or any ".." in it.
+function grepGlobLeavesDir(glob: string): boolean {
+  return glob
+    .split(/[\s,]+/)
+    .map((piece) => piece.replace(/^[!{]+/, ""))
+    .some((piece) => isAbsolute(piece) || piece.includes(".."));
+}
+
 function within(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -132,6 +141,12 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
     (isAbsolute(pattern) || pattern.includes(".."))
   ) {
     return { allow: false, reason: "glob pattern leaves the item directory" };
+  }
+  if (tool === "Grep" && args.glob !== undefined) {
+    if (typeof args.glob !== "string") return { allow: false, reason: "glob must be a string" };
+    if (grepGlobLeavesDir(args.glob)) {
+      return { allow: false, reason: "glob pattern leaves the item directory" };
+    }
   }
   const value = args[spec.key];
   if (value === undefined && !spec.required) return { allow: true, reason: "defaults to item dir" };
