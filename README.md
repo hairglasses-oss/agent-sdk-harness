@@ -123,7 +123,7 @@ The pieces, each in `src/`:
 
 API notes and the SDK version are in `docs/sdk-notes.md`. The threat model for the gate and the
 budget guard is `docs/threat-model.md`. A guide for trying the harness in a team is
-`docs/adopting.md`.
+`docs/adopting.md`. How to add a role or a tool to the gate is `docs/extending.md`.
 
 ### Outcomes
 
