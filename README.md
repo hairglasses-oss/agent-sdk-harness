@@ -68,7 +68,9 @@ The pieces, each in `src/`:
   those the hook is the only check.
 - `config.ts`: model per role, caps, allowlist, worker count, and the guard switches.
 
-API notes and the SDK version are in `docs/sdk-notes.md`.
+API notes and the SDK version are in `docs/sdk-notes.md`. The threat model for the gate and the
+budget guard is `docs/threat-model.md`. A guide for trying the harness in a team is
+`docs/adopting.md`.
 
 ### Outcomes
 
