@@ -241,6 +241,15 @@ and prove what the client sends and how it handles a scripted stream, not what t
   newer models over time. The defaults are examples: the caller sets the model per role.
 - Cost figures are client-side estimates, and a cap can be passed by about one response.
 
+## How this was built
+
+The code, tests and documents in this repository were written with AI coding agents, under the
+author's direction and review. The author is accountable for every change, as the organization AI
+policy (in its `.github` repository) requires. What checks a change is the suite and its red
+controls: each guard has a test that shows the bad case passing when the guard is off. The CI
+workflow (`.github/workflows/ci.yml`) runs `npm run typecheck`, `npm run lint` and `npm test` on
+pull requests and on pushes to main.
+
 ## License
 
 MIT. See `LICENSE`.
