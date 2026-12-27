@@ -7,11 +7,18 @@ export const RUN_TOOL = "mcp__harness__run_allowed";
 
 const WORKER_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", RUN_TOOL];
 
-// Closed tool list per role. Anything not listed is denied.
+// Closed tool list per role. Anything not listed is denied, and so is a role not named here:
+// the last line fails the build when a role is added to the union without a branch, and
+// returns no tools at run time for a string that is not a role at all.
 export function toolsFor(role: Role, guards: Guards = ALL_GUARDS): readonly string[] {
   if (role === "planner") return [];
   if (role === "reviewer") return guards.reviewerReadOnly ? ["Read", "Glob", "Grep"] : WORKER_TOOLS;
-  return WORKER_TOOLS;
+  if (role === "worker") return WORKER_TOOLS;
+  return noTools(role);
+}
+
+function noTools(_unnamedRole: never): readonly string[] {
+  return [];
 }
 
 const PATH_KEYS: Record<string, { key: string; required: boolean }> = {

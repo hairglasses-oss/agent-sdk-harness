@@ -3,7 +3,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALL_GUARDS, type GuardName, withoutGuard } from "../src/config.js";
-import { decide, RUN_TOOL } from "../src/policy.js";
+import { decide, RUN_TOOL, toolsFor } from "../src/policy.js";
 import type { Role } from "../src/types.js";
 import { tmp } from "./helpers.js";
 
@@ -148,6 +148,22 @@ test("guard:defaultDeny refuses tools outside the role list", (t) => {
   for (const tool of ["Read", "Write", "Glob", "Bash"]) {
     assert.equal(ask("planner", tool, { file_path: "a" }).allow, false, tool);
   }
+});
+
+test("guard:defaultDeny gives a role that is not in the union no tools", (t) => {
+  const { ask } = setup(t);
+  for (const name of ["tester", "Worker", "", "constructor", "__proto__"]) {
+    const stray = name as Role;
+    assert.deepEqual(toolsFor(stray), [], name);
+    assert.deepEqual(toolsFor(stray, withoutGuard("reviewerReadOnly")), [], name);
+    for (const tool of ["Read", "Write", "Glob", "Grep", RUN_TOOL]) {
+      const d = ask(stray, tool, { file_path: "a.txt", argv: ["node", "--check", "a.js"] });
+      assert.equal(d.allow, false, `${name}/${tool}`);
+      assert.match(d.reason, /is not in the .* list/);
+    }
+  }
+  assert.deepEqual(toolsFor("worker"), ["Read", "Write", "Edit", "Glob", "Grep", RUN_TOOL]);
+  assert.deepEqual(toolsFor("planner"), []);
 });
 
 test("guard:reviewerReadOnly lets the reviewer read but never write or run", (t) => {
