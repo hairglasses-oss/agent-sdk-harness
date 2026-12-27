@@ -1,0 +1,99 @@
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { ALL_GUARDS, type Guards } from "./config.js";
+import type { Decision, Role } from "./types.js";
+
+export const RUN_TOOL = "mcp__harness__run_allowed";
+
+const WORKER_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", RUN_TOOL];
+
+// Closed tool list per role. Anything not listed is denied.
+export function toolsFor(role: Role, guards: Guards = ALL_GUARDS): readonly string[] {
+  if (role === "planner") return [];
+  if (role === "reviewer") return guards.reviewerReadOnly ? ["Read", "Glob", "Grep"] : WORKER_TOOLS;
+  return WORKER_TOOLS;
+}
+
+const PATH_KEYS: Record<string, { key: string; required: boolean }> = {
+  Read: { key: "file_path", required: true },
+  Write: { key: "file_path", required: true },
+  Edit: { key: "file_path", required: true },
+  Glob: { key: "path", required: false },
+  Grep: { key: "path", required: false },
+};
+
+function within(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+// True when p, resolved against dir, stays inside dir, symlinks included.
+export function insideDir(dir: string, p: string): boolean {
+  if (p.includes("\0")) return false;
+  const root = realpathSync(dir);
+  const target = resolve(root, p);
+  if (!within(root, target)) return false;
+  let probe = target;
+  while (!existsSync(probe)) probe = dirname(probe);
+  return within(root, realpathSync(probe));
+}
+
+const SAFE_ARG = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
+
+export function shellDecision(argv: unknown, allowlist: string[][]): Decision {
+  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((a) => typeof a === "string")) {
+    return { allow: false, reason: "argv must be a non-empty string array" };
+  }
+  const args = argv as string[];
+  const prefix = allowlist.find((p) => p.length <= args.length && p.every((s, i) => args[i] === s));
+  if (!prefix) return { allow: false, reason: "command is not on the allowlist" };
+  for (const a of args.slice(prefix.length)) {
+    if (!SAFE_ARG.test(a) || a.split("/").includes("..")) {
+      return { allow: false, reason: "argument outside the safe pattern" };
+    }
+  }
+  return { allow: true, reason: "allowlisted command" };
+}
+
+export interface PolicyOptions {
+  role: Role;
+  dir: string;
+  shellAllowlist: string[][];
+  guards?: Guards;
+}
+
+export function decide(tool: string, input: unknown, opts: PolicyOptions): Decision {
+  const guards = opts.guards ?? ALL_GUARDS;
+  const listed = toolsFor(opts.role, guards).includes(tool);
+  if (!listed && guards.defaultDeny) {
+    return { allow: false, reason: `tool ${tool} is not in the ${opts.role} list` };
+  }
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { allow: false, reason: "tool input must be an object" };
+  }
+  const args = input as Record<string, unknown>;
+  if (tool === RUN_TOOL) {
+    if (!guards.shellAllowlist) return { allow: true, reason: "allowlist guard off" };
+    return shellDecision(args.argv, opts.shellAllowlist);
+  }
+  const spec = PATH_KEYS[tool];
+  if (!spec) return { allow: true, reason: "listed tool without a path argument" };
+  if (!guards.pathScope) return { allow: true, reason: "path scope guard off" };
+  const pattern = args.pattern;
+  if (
+    tool === "Glob" &&
+    typeof pattern === "string" &&
+    (isAbsolute(pattern) || pattern.includes(".."))
+  ) {
+    return { allow: false, reason: "glob pattern leaves the item directory" };
+  }
+  const value = args[spec.key];
+  if (value === undefined && !spec.required) return { allow: true, reason: "defaults to item dir" };
+  if (typeof value !== "string" || value.length === 0) {
+    return { allow: false, reason: `${spec.key} must be a non-empty string` };
+  }
+  if (!insideDir(opts.dir, value)) {
+    return { allow: false, reason: `${spec.key} is outside the item directory` };
+  }
+  return { allow: true, reason: "inside item directory" };
+}
