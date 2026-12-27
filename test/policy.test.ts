@@ -166,6 +166,43 @@ test("guard:defaultDeny gives a role that is not in the union no tools", (t) => 
   assert.deepEqual(toolsFor("planner"), []);
 });
 
+test("guard:pathScope refuses a listed tool that has no path rule", (t) => {
+  const { dir } = setup(t);
+  const base = { role: "worker" as Role, dir, shellAllowlist: allowlist };
+  const listed = [...toolsFor("worker"), "NotebookEdit", "constructor", ""];
+  for (const tool of ["NotebookEdit", "constructor", ""]) {
+    const d = decide(tool, { notebook_path: "../x.ipynb" }, { ...base, tools: listed });
+    assert.equal(d.allow, false, tool);
+    assert.match(d.reason, /has no path rule/, tool);
+  }
+  const off = { ...base, tools: listed, guards: withoutGuard("pathScope") };
+  assert.equal(decide("NotebookEdit", { notebook_path: "../x.ipynb" }, off).allow, true);
+  const notListed = decide("NotebookEdit", { notebook_path: "a.ipynb" }, base);
+  assert.equal(notListed.allow, false);
+  assert.match(notListed.reason, /is not in the worker list/);
+});
+
+test("guard:pathScope every tool on a role list has a path rule or is the run tool", (t) => {
+  const { ask } = setup(t);
+  for (const role of ["planner", "worker", "reviewer"] as Role[]) {
+    for (const tool of toolsFor(role)) {
+      const input = tool === RUN_TOOL ? { argv: ["node", "--check", "a.js"] } : { file_path: "a" };
+      const d = ask(role, tool, input);
+      assert.equal(d.allow, true, `${role}/${tool}: ${d.reason}`);
+      assert.doesNotMatch(d.reason, /no path rule/, `${role}/${tool}`);
+    }
+  }
+});
+
+test("guard:pathScope tools with a path rule behave as before", (t) => {
+  const { ask } = setup(t);
+  assert.equal(ask("worker", "Glob", {}).allow, true);
+  assert.equal(ask("worker", "Grep", { pattern: "x" }).allow, true);
+  assert.equal(ask("worker", "Grep", { pattern: "x", path: "../" }).allow, false);
+  assert.equal(ask("reviewer", "Read", { file_path: "a.txt" }).allow, true);
+  assert.equal(ask("reviewer", "Read", { file_path: "/etc/hosts" }).allow, false);
+});
+
 test("guard:reviewerReadOnly lets the reviewer read but never write or run", (t) => {
   const { ask } = setup(t);
   assert.equal(ask("reviewer", "Read", { file_path: "a.txt" }).allow, true);

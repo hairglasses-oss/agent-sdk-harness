@@ -29,6 +29,11 @@ const PATH_KEYS: Record<string, { key: string; required: boolean }> = {
   Grep: { key: "path", required: false },
 };
 
+// Tools that are on a role list, are not RUN_TOOL, and take no path. Every tool on a list needs
+// a PATH_KEYS entry or a name here; with path scoping on, a listed tool with neither is denied.
+// Empty today: all five built-in tools take a path, and RUN_TOOL has its own branch in decide.
+const PATH_FREE: ReadonlySet<string> = new Set<string>();
+
 function within(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -95,11 +100,13 @@ export interface PolicyOptions {
   dir: string;
   shellAllowlist: string[][];
   guards?: Guards;
+  // Replaces the role list. For tests that need a listed tool the built-in lists do not contain.
+  tools?: readonly string[];
 }
 
 export function decide(tool: string, input: unknown, opts: PolicyOptions): Decision {
   const guards = opts.guards ?? ALL_GUARDS;
-  const listed = toolsFor(opts.role, guards).includes(tool);
+  const listed = (opts.tools ?? toolsFor(opts.role, guards)).includes(tool);
   if (!listed && guards.defaultDeny) {
     return { allow: false, reason: `tool ${tool} is not in the ${opts.role} list` };
   }
@@ -111,9 +118,13 @@ export function decide(tool: string, input: unknown, opts: PolicyOptions): Decis
     if (!guards.shellAllowlist) return { allow: true, reason: "allowlist guard off" };
     return shellDecision(args.argv, opts.shellAllowlist, guards.pathScope ? opts.dir : undefined);
   }
-  const spec = PATH_KEYS[tool];
-  if (!spec) return { allow: true, reason: "listed tool without a path argument" };
+  const spec = Object.hasOwn(PATH_KEYS, tool) ? PATH_KEYS[tool] : undefined;
   if (!guards.pathScope) return { allow: true, reason: "path scope guard off" };
+  if (!spec) {
+    if (!listed) return { allow: true, reason: "default deny guard off" };
+    if (PATH_FREE.has(tool)) return { allow: true, reason: "listed tool that takes no path" };
+    return { allow: false, reason: `tool ${tool} has no path rule` };
+  }
   const pattern = args.pattern;
   if (
     tool === "Glob" &&
